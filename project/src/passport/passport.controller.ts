@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Param, ParseUUIDPipe, Post, Req, UseGuards } from '@nestjs/common';
 import { z } from 'zod';
 import type { PassportDownloadDto, PassportExportDto } from '@cogeto/shared';
 import { BearerAuthGuard } from '../identity/index';
@@ -24,8 +24,17 @@ export class PassportController {
     @Req() request: AuthenticatedRequest,
     @Body() body: unknown,
   ): Promise<PassportExportDto> {
-    const parsed = triggerSchema.parse(body ?? {});
-    return this.passport.trigger(request.principal, parsed.includeOriginals ?? false);
+    const result = triggerSchema.safeParse(body ?? {});
+    if (!result.success) {
+      throw new BadRequestException({
+        message: 'Invalid export request body',
+        issues: result.error.issues.map((i) => ({
+          path: i.path.join('.') || '(root)',
+          message: i.message,
+        })),
+      });
+    }
+    return this.passport.trigger(request.principal, result.data.includeOriginals ?? false);
   }
 
   /** The caller's recent exports, newest first. */
