@@ -12,8 +12,9 @@ never builds**: this stack has no `build:` keys.
 | `Caddyfile` | Production edge: real-domain vhost + `s3.<domain>` presign origin + an ACME-only vhost for `mail.<domain>` (inert unless email capture is on), Let's Encrypt ACME, same routing and CSP as the dev Caddyfile. Mounted over the baked-in dev one. |
 
 The operator script downloads these files (plus
-`project/infra/docker/zitadel-init/init.mjs`, `postgres-init/db-init.sql` and
-`searxng/settings.yml`) as the **deployment-assets artifact** attached to the
+`project/infra/docker/zitadel-init/init.mjs`, `postgres-init/db-init.sql`,
+`searxng/settings.yml` and the four brand images `zitadel-init` uploads to
+Zitadel's label policy) as the **deployment-assets artifact** attached to the
 release that matches the image version, verifies the tarball against the
 sha256 published beside it and then every file against the checksum manifest
 inside it, generates `.env` with per-instance secrets, and brings the stack

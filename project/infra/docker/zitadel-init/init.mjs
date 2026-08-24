@@ -11,6 +11,7 @@
  * and the fetch spec forbids overriding Host.
  */
 import http from 'node:http';
+import * as path from 'node:path';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 
 const INTERNAL_URL = process.env.ZITADEL_INTERNAL_URL ?? 'http://zitadel:8080';
@@ -139,6 +140,94 @@ const smtpInputs = (smtp) =>
         smtpFromName: smtp.fromName,
       };
 
+// ── Login and mail branding ─────────────────────────────────────────────────
+// Zitadel's own default branding is the vendor's: a purple button, a grey
+// page and a ZITADEL logo, on the first screen a customer ever sees and in
+// every invitation, verification and password-reset mail the instance sends.
+// The label policy is what replaces it, and it is applied HERE because logos
+// are assets, not configuration: no environment variable can carry a file.
+//
+// Two ways it is unlike every other setting in this job:
+//
+//   - the four images are uploaded to the PREVIEW policy and only become
+//     visible when the policy is ACTIVATED, so the order is always
+//     colours, then assets, then activate;
+//   - the mail template embeds the logo as a remote <img>, and mail clients
+//     do not render SVG. The uploads are therefore the PNG exports beside the
+//     canonical SVGs (assets/brand/README.md), not the SVGs themselves, even
+//     though the login page would take either.
+const BRAND_DIR = process.env.COGETO_BRAND_DIR ?? '/brand';
+
+/**
+ * The colours, stated in full because UpdateLabelPolicy REPLACES the policy:
+ * a field left out is not left alone, it is reset to Zitadel's default. They
+ * are the product's own tokens (project/web/src/index.css), so the login page
+ * and the application are one surface: teal is the primary action, and the
+ * light and dark canvases are the two the application itself paints.
+ *
+ * `disableWatermark` is also set by ZITADEL_DEFAULTINSTANCE_LABELPOLICY_* in
+ * the compose file, which applies only while an instance is being created;
+ * stating it here is what keeps it true for an instance that already exists.
+ */
+export const BRAND_POLICY = {
+  primaryColor: '#21c29a',
+  backgroundColor: '#f8fafc',
+  warnColor: '#dc2626',
+  fontColor: '#1e293b',
+  primaryColorDark: '#21c29a',
+  backgroundColorDark: '#0f1222',
+  warnColorDark: '#f87171',
+  fontColorDark: '#e6eaf6',
+  // Not branding: how the login name is displayed. Stated at Zitadel's own
+  // default so the full-replace above cannot change it as a side effect.
+  hideLoginNameSuffix: false,
+  disableWatermark: true,
+  // Follow the reader's operating system, which is what the application's own
+  // pre-paint theme bootstrap does.
+  themeMode: 'THEME_MODE_AUTO',
+};
+
+/**
+ * The four asset slots, each with the policy field that holds its URL once it
+ * is set. The dark ICON is the tile lockup rather than the plain mark: the
+ * plain mark is a navy ring, which on a dark surface is a ring of nothing.
+ */
+export const BRAND_ASSETS = [
+  {
+    slot: 'logo',
+    urlField: 'logoUrl',
+    file: 'cogeto-logo-horizontal-navy.png',
+    shows: 'the wordmark on a light surface (and in mail)',
+  },
+  {
+    slot: 'logo/dark',
+    urlField: 'logoUrlDark',
+    file: 'cogeto-logo-horizontal-white.png',
+    shows: 'the wordmark on a dark surface',
+  },
+  {
+    slot: 'icon',
+    urlField: 'iconUrl',
+    file: 'cogeto-final-icon.png',
+    shows: 'the mark alone on a light surface',
+  },
+  {
+    slot: 'icon/dark',
+    urlField: 'iconUrlDark',
+    file: 'cogeto-final-icon-tile.png',
+    shows: 'the mark alone on a dark surface',
+  },
+];
+
+/** The bytes of one brand asset, or null when the stack did not ship it. */
+export function readBrandAsset(file, dir = BRAND_DIR) {
+  try {
+    return readFileSync(path.join(dir, file));
+  } catch {
+    return null;
+  }
+}
+
 /** The inputs whose change would require re-provisioning (and thus a PAT).
  * With no SMTP configured this is key-for-key what it was before notification
  * mail existed, so the state file an unconfigured instance writes is
@@ -155,9 +244,43 @@ export const provisionedInputs = (smtp) => ({
 
 const base = new URL(INTERNAL_URL);
 
+/**
+ * A file upload, in the shape the JSON call sites already use: `api()` and the
+ * injected transport both take ONE body argument, so an upload is a body that
+ * happens to describe a file rather than a document. `request` below turns it
+ * into a multipart part; a test double sees the description itself and can
+ * assert on the bytes without parsing a wire format.
+ */
+export const uploadBody = (filename, contentType, bytes) => ({
+  upload: { filename, contentType, bytes },
+});
+
+/** ustar-style: a boundary that appears in the payload would truncate it. */
+function multipartPayload(upload, boundary) {
+  const head = Buffer.from(
+    `--${boundary}\r\n` +
+      `content-disposition: form-data; name="file"; filename="${upload.filename}"\r\n` +
+      `content-type: ${upload.contentType}\r\n\r\n`,
+    'utf8',
+  );
+  const tail = Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8');
+  if (upload.bytes.includes(boundary)) {
+    throw new Error(`upload ${upload.filename}: its bytes contain the multipart boundary`);
+  }
+  return Buffer.concat([head, upload.bytes, tail]);
+}
+
 function request(method, path, body, token) {
   return new Promise((resolve, reject) => {
-    const payload = body ? JSON.stringify(body) : null;
+    const upload = Buffer.isBuffer(body?.upload?.bytes) ? body.upload : null;
+    // A fixed boundary: nothing here is adversarial input, and the assertion
+    // above turns a collision into a refusal rather than a corrupt upload.
+    const boundary = 'cogeto-zitadel-init-boundary';
+    const payload = upload
+      ? multipartPayload(upload, boundary)
+      : body
+        ? JSON.stringify(body)
+        : null;
     const req = http.request(
       {
         host: base.hostname,
@@ -167,7 +290,7 @@ function request(method, path, body, token) {
         headers: {
           host: EXTERNAL_DOMAIN,
           'x-forwarded-proto': 'https',
-          'content-type': 'application/json',
+          'content-type': upload ? `multipart/form-data; boundary=${boundary}` : 'application/json',
           accept: 'application/json',
           ...(token ? { authorization: `Bearer ${token}` } : {}),
           ...(payload ? { 'content-length': Buffer.byteLength(payload) } : {}),
@@ -302,6 +425,30 @@ export async function api(
   }
 }
 
+/**
+ * Read a setting back until it AGREES with what was just written.
+ *
+ * Zitadel serves these reads from a projection that lags the write feeding it,
+ * and on fast hardware the lag is longer than the round trip: a fresh instance
+ * would answer with the policy it had a moment ago, and a single re-read then
+ * fails provisioning on a timing difference rather than on a fact. Observed,
+ * not theorised: on v4.17.1 a first `docker compose up` failed at "login
+ * policy hardening did not stick" while the write had in fact landed, and the
+ * next run found it already hardened.
+ *
+ * Returns the last answer either way; the caller's own assertion stays the
+ * arbiter, so a setting that truly did not stick still fails, just later.
+ */
+async function settled(read, agrees, attempts = 15, delayMs = 1000) {
+  let last;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (attempt > 0) await sleep(delayMs);
+    last = await read();
+    if (agrees(last)) return last;
+  }
+  return last;
+}
+
 async function waitFor(description, probe, attempts = 60, delayMs = 2000) {
   for (let i = 0; i < attempts; i++) {
     try {
@@ -379,6 +526,118 @@ export function shortCircuitFromState(smtp) {
     'zitadel already provisioned and the bootstrap PAT is revoked (SEC-16) — nothing to do',
   );
   return true;
+}
+
+/**
+ * Branding: make the instance's ACTIVE label policy Cogeto's.
+ *
+ * How v4.17.1 models this, observed against a live instance rather than
+ * assumed:
+ *
+ *   - PUT  /admin/v1/policies/label REPLACES the whole policy, so every
+ *     field is stated (BRAND_POLICY) and a field left out is reset;
+ *   - POST /assets/v1/instance/policy/label/{logo,logo/dark,icon,icon/dark}
+ *     is a multipart upload that writes the PREVIEW policy, never the active
+ *     one. The console refuses SVG here, the API does not; the PNG exports
+ *     are used regardless, because the notification mail embeds the logo;
+ *   - POST /admin/v1/policies/label/_activate promotes preview to active,
+ *     which is the ONLY call that changes what a person sees.
+ *
+ * The images are uploaded on every provisioning run rather than only when a
+ * slot is empty. Whether the stored object is still the shipped one cannot be
+ * read back: the policy answers an EXTERNAL asset URL, which is the customer
+ * domain, which this container has no route to. Re-uploading four small files
+ * converges by construction, costs a few hundred milliseconds, and happens
+ * once per instance in practice, since the bootstrap PAT is revoked
+ * immediately afterwards.
+ *
+ * Branding is not security and not correctness: a stack that shipped without
+ * its images says which ones are missing and brands everything it can, rather
+ * than refusing to finish provisioning over a logo.
+ */
+export async function ensureBranding(pat, { call, readAsset = readBrandAsset } = {}) {
+  const options = (label) => ({ label, ...(call ? { call } : {}) });
+
+  const found = BRAND_ASSETS.map((asset) => ({ ...asset, bytes: readAsset(asset.file) }));
+  const missing = found.filter((asset) => asset.bytes === null);
+  const present = found.filter((asset) => asset.bytes !== null);
+  for (const asset of missing) {
+    console.warn(
+      `brand asset ${asset.file} is not in ${BRAND_DIR}, so the login and mail surfaces keep ` +
+        `whatever they show for ${asset.shows}. The stack ships this file; a missing one means ` +
+        `the deployment assets were not installed completely.`,
+    );
+  }
+
+  const update = await api('PUT', '/admin/v1/policies/label', BRAND_POLICY, pat, {
+    // A whole-policy replace with fixed values: repeating it converges, and
+    // the re-read below is the arbiter.
+    ...options('branding colours update'),
+  });
+  if (update.status !== 200 && !isNoChange(update)) {
+    throw new Error(`branding update failed (${update.status}): ${JSON.stringify(update.body)}`);
+  }
+
+  for (const asset of present) {
+    const uploaded = await api(
+      'POST',
+      `/assets/v1/instance/policy/label/${asset.slot}`,
+      uploadBody(asset.file, 'image/png', asset.bytes),
+      pat,
+      options(`brand asset upload (${asset.slot})`),
+    );
+    if (uploaded.status !== 200) {
+      throw new Error(
+        `brand asset upload failed for ${asset.slot} (${uploaded.status}): ` +
+          `${JSON.stringify(uploaded.body)}`,
+      );
+    }
+  }
+
+  // Nothing above is visible until this call: an instance whose preview is
+  // branded and whose active policy is not looks exactly like an unbranded one.
+  const activated = await api('POST', '/admin/v1/policies/label/_activate', {}, pat, {
+    ...options('branding activate'),
+  });
+  if (activated.status !== 200 && !isNoChange(activated)) {
+    throw new Error(
+      `branding activate failed (${activated.status}): ${JSON.stringify(activated.body)}`,
+    );
+  }
+
+  // Self-verify, like every other applied setting here: read the ACTIVE
+  // policy back and assert every colour and every uploaded slot. A field
+  // Zitadel silently ignored can never pass as applied.
+  const verify = await api('GET', '/admin/v1/policies/label', null, pat, {
+    ...options('branding re-read'),
+  });
+  if (verify.status !== 200) {
+    throw new Error(`branding re-read failed (${verify.status}): ${JSON.stringify(verify.body)}`);
+  }
+  const active = verify.body.policy ?? {};
+  // Zitadel's proto-JSON omits empty strings and false booleans entirely, so
+  // an absent field means "" or false; normalize before comparing.
+  const value = (key) => active[key] ?? (typeof BRAND_POLICY[key] === 'boolean' ? false : '');
+  const wrong = Object.keys(BRAND_POLICY).filter((key) => value(key) !== BRAND_POLICY[key]);
+  if (wrong.length > 0) {
+    throw new Error(
+      `branding did not stick: ${wrong
+        .map((key) => `${key} is ${JSON.stringify(active[key])}, wanted ${BRAND_POLICY[key]}`)
+        .join('; ')}`,
+    );
+  }
+  const unset = present.filter((asset) => !active[asset.urlField]);
+  if (unset.length > 0) {
+    throw new Error(
+      `branding did not stick: the active policy carries no ${unset
+        .map((asset) => asset.slot)
+        .join(', ')} after upload and activation`,
+    );
+  }
+  console.log(
+    `branding applied: ${present.length} of ${BRAND_ASSETS.length} images and the Cogeto ` +
+      `palette, on the login screen and in notification mail — verified by re-read`,
+  );
 }
 
 /**
@@ -873,9 +1132,11 @@ async function main() {
         `login policy update failed (${update.status}): ${JSON.stringify(update.body)}`,
       );
     }
-    const verify = await api('GET', '/admin/v1/policies/login', null, pat, {
-      label: 'login policy re-read',
-    });
+    const verify = await settled(
+      () => api('GET', '/admin/v1/policies/login', null, pat, { label: 'login policy re-read' }),
+      (res) =>
+        Object.entries(desiredLogin).every(([key, want]) => boolOf(res.body?.policy, key) === want),
+    );
     for (const [key, want] of Object.entries(desiredLogin)) {
       if (boolOf(verify.body.policy, key) !== want) {
         throw new Error(
@@ -916,9 +1177,10 @@ async function main() {
         `restrictions update failed (${setRestr.status}): ${JSON.stringify(setRestr.body)}`,
       );
     }
-    const verifyRestr = await api('GET', '/admin/v1/restrictions', null, pat, {
-      label: 'restrictions re-read',
-    });
+    const verifyRestr = await settled(
+      () => api('GET', '/admin/v1/restrictions', null, pat, { label: 'restrictions re-read' }),
+      (res) => res.body?.disallowPublicOrgRegistration === true,
+    );
     if (verifyRestr.body.disallowPublicOrgRegistration !== true) {
       throw new Error(
         `restrictions hardening did not stick: disallowPublicOrgRegistration is ${JSON.stringify(
@@ -929,7 +1191,12 @@ async function main() {
     console.log('public org registration disallowed — verified by re-read');
   }
 
-  // 2f. Notification mail. Absent configuration applies nothing and calls
+  // 2f. Branding. The login screen and every notification mail are the two
+  // surfaces a person meets before the product itself, and Zitadel's defaults
+  // put another company's name and colours on both.
+  await ensureBranding(pat);
+
+  // 2g. Notification mail. Absent configuration applies nothing and calls
   // nothing, which is how an instance with no relay has always run.
   await ensureSmtp(pat, smtp);
 

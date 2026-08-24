@@ -35,6 +35,13 @@ export const DEPLOY_ASSETS = [
   'project/infra/docker/zitadel-init/init.mjs',
   'project/infra/docker/postgres-init/db-init.sql',
   'project/infra/docker/searxng/settings.yml',
+  // The brand images zitadel-init uploads to Zitadel's label policy, so the
+  // login screen and every notification mail carry Cogeto's name rather than
+  // the vendor's. Binary, and verified exactly like every file above.
+  'assets/brand/cogeto-logo-horizontal-navy.png',
+  'assets/brand/cogeto-logo-horizontal-white.png',
+  'assets/brand/cogeto-final-icon.png',
+  'assets/brand/cogeto-final-icon-tile.png',
 ];
 
 export const MANIFEST_PATH = 'project/infra/deploy/deploy-assets.sha256';

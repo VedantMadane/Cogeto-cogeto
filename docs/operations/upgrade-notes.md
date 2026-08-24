@@ -106,6 +106,74 @@ included. Fresh installs are unaffected.
 
 ---
 
+## Outstanding note: the login screen and identity mail are Cogeto's now
+
+The next release brands the identity surfaces a person meets before the product
+itself. Zitadel's defaults put the vendor's logo, palette and name on the login
+screen, on the browser tab beside it, and inside every invitation, address
+verification and password reset the instance sends.
+
+What `zitadel-init` now applies through the Zitadel API while it provisions,
+alongside the OIDC app and the optional SMTP relay:
+
+- the **label policy colours**, taken from the product's own design tokens, so
+  the login screen and the application are one surface in both themes;
+- **four images**: the wordmark for light and for dark surfaces, and the mark
+  alone for each. The light mark is also the login page's favicon and the logo
+  in every notification mail;
+- the policy **activation**, which is the only call that makes any of it
+  visible.
+
+Two consequences worth knowing:
+
+- The images are **PNG**, exported from the canonical SVGs and shipped as part
+  of the verified deployment artifact (`assets/brand`, mounted at `/brand`).
+  The login page would take SVG; the mail template embeds the logo as a remote
+  `<img>`, and mail clients do not render SVG. For the same reason the Zitadel
+  console refuses an SVG upload, so hand-uploading the SVG is not a substitute.
+- Branding is applied while the **bootstrap PAT is still live**, which means at
+  provisioning. An instance that is already provisioned keeps the branding it
+  has; applying it needs the same credential dance as a domain change, in the
+  runbook under "Changing outbound mail after install" (mint a token for the
+  bootstrap machine user, write it to `pat.txt`, delete the state file, re-run
+  `docker compose up`). A stack missing one of the four images says which one
+  and brands the rest rather than failing the install.
+
+The Zitadel **management console** at `/ui/console` keeps its own title and
+chrome. It is the vendor's administrative tool, only an operator sees it, and
+knowing which tool you are in is worth more there than a matching header.
+
+---
+
+## Outstanding note: the login instance is called Cogeto, not ZITADEL
+
+The next release names the identity instance in the two places a person reads
+it during enrolment. Zitadel's defaults are the literal string `ZITADEL`, so an
+authenticator app filed a Cogeto login under the vendor's name, and a passkey
+was offered under it too. Both are now `Cogeto`, set in the compose file:
+
+- `ZITADEL_SYSTEMDEFAULTS_MULTIFACTORS_OTP_ISSUER`, the issuer an authenticator
+  app shows beside a one-time code.
+- `ZITADEL_WEBAUTHNNAME`, the WebAuthN relying-party display name for passkeys
+  and security keys. The relying-party **ID** is still the instance domain and
+  is untouched, so no existing credential is invalidated.
+
+The instance name (`ZITADEL_FIRSTINSTANCE_INSTANCENAME`,
+`ZITADEL_DEFAULTINSTANCE_INSTANCENAME`), which appears in the Zitadel console
+and in the mail it sends, is set to `Cogeto` in the same change.
+
+On an instance that is **already running** the change applies at the next
+restart and needs no credential and no console step: both settings are read on
+every boot, not at first init. What it does not do is rename anything already
+enrolled. A TOTP secret carries the issuer its app stored at enrolment, so an
+existing second factor keeps saying `ZITADEL` and keeps working; a person who
+wants the new name removes the factor and enrols it again. The instance name is
+the exception in the other direction: `FIRSTINSTANCE` applies only to an
+instance being created, so an existing one keeps the name it was given, and it
+is renamed in the Zitadel console if that matters.
+
+---
+
 Every note below is historical. The releases that carried them are at or below
 the current release line, and no instance exists that predates it, so there is
 no upgrade path any of them applies to. They stay as a record of what changed

@@ -924,6 +924,13 @@ fetch_deploy_assets() {
   # other assets so `cogeto features enable research` works offline later.
   run mkdir -p "$COGETO_ROOT/searxng"
   install_asset "project/infra/docker/searxng/settings.yml" "$COGETO_ROOT/searxng/settings.yml"
+  # The brand images zitadel-init uploads to Zitadel, so the login screen and
+  # every invitation mail carry Cogeto's name and not the vendor's.
+  run mkdir -p "$COGETO_ROOT/brand"
+  install_asset "assets/brand/cogeto-logo-horizontal-navy.png" "$COGETO_ROOT/brand/cogeto-logo-horizontal-navy.png"
+  install_asset "assets/brand/cogeto-logo-horizontal-white.png" "$COGETO_ROOT/brand/cogeto-logo-horizontal-white.png"
+  install_asset "assets/brand/cogeto-final-icon.png" "$COGETO_ROOT/brand/cogeto-final-icon.png"
+  install_asset "assets/brand/cogeto-final-icon-tile.png" "$COGETO_ROOT/brand/cogeto-final-icon-tile.png"
   release_deploy_artifact
 }
 

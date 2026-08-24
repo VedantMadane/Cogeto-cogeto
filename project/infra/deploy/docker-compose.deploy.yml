@@ -687,6 +687,11 @@ services:
       # changes no behaviour, it makes the values visible.
       ZITADEL_BOOTSTRAP_MACHINE_USERNAME: ${ZITADEL_BOOTSTRAP_MACHINE_USERNAME:-cogeto-bootstrap}
       ZITADEL_BOOTSTRAP_STATE_FILE: ${ZITADEL_BOOTSTRAP_STATE_FILE:-/machinekey/bootstrap-state.json}
+      # Where the brand images are mounted (see this service's volumes). Named
+      # here rather than left to the script's default for the same reason as
+      # the two paths above: a value only knowable from the source is a value
+      # nobody can check.
+      COGETO_BRAND_DIR: /brand
       #: grant the FirstInstance admin the operator role so the System
       # view works out of the box (must match the app's COGETO_ADMIN_ROLE).
       ZITADEL_ADMIN_USERNAME: ${ZITADEL_ADMIN_USERNAME:?}
@@ -710,6 +715,9 @@ services:
       # init.mjs is part of the fetched deploy assets (same file as
       # project/infra/docker/zitadel-init/init.mjs, at the same version).
       - ./zitadel-init:/init:ro
+      # The brand images the init uploads to Zitadel's label policy, installed
+      # from the same verified deployment artifact as everything else here.
+      - ./brand:/brand:ro
       # Writable (was :ro): after provisioning succeeds the init REVOKES the
       # bootstrap PAT, blanks pat.txt and records the provisioned state in
       # bootstrap-state.json (SEC-16). A customer instance never runs the demo
@@ -880,6 +888,24 @@ services:
       ZITADEL_FIRSTINSTANCE_ORG_MACHINE_PAT_EXPIRATIONDATE: ${ZITADEL_BOOTSTRAP_PAT_EXPIRY:?}
       ZITADEL_FIRSTINSTANCE_PATPATH: /machinekey/pat.txt
       ZITADEL_DEFAULTINSTANCE_LABELPOLICY_DISABLEWATERMARK: 'true'
+      # Enrolment branding: what a person's authenticator app and password
+      # manager call this instance. Both default to the literal "ZITADEL",
+      # which is the vendor's name showing up on the customer's phone.
+      #
+      # WEBAUTHNNAME is the WebAuthN relying-party DISPLAY name (passkeys and
+      # security keys); the relying-party ID is still the instance domain, so
+      # changing this renames the entry without invalidating a credential.
+      # The OTP issuer is the label an authenticator app files a TOTP secret
+      # under. Neither is FIRSTINSTANCE config: both apply on every boot, to
+      # every instance. Already-enrolled factors keep the name their app
+      # stored at enrolment; new enrolments read "Cogeto".
+      ZITADEL_WEBAUTHNNAME: Cogeto
+      ZITADEL_SYSTEMDEFAULTS_MULTIFACTORS_OTP_ISSUER: Cogeto
+      # The instance's own name, shown in the Zitadel console and in the
+      # notification mail it sends. DEFAULTINSTANCE applies to instances
+      # created from here on; FIRSTINSTANCE named the one this stack creates.
+      ZITADEL_FIRSTINSTANCE_INSTANCENAME: Cogeto
+      ZITADEL_DEFAULTINSTANCE_INSTANCENAME: Cogeto
       # Zitadel v4 defaults NEW instances to Login V2, a separate login
       # container this stack does not run, so a fresh install would 404 at
       # login. Pin new instances to the hosted V1 login (existing instances
